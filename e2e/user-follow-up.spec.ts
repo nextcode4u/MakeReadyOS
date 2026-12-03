@@ -155,7 +155,11 @@ test("inspector returns a photo correction and technician completes the reinspec
       await page.getByRole("button", { name: `Open details for ${unit}`, exact: true }).click();
       await page.getByTestId("undo-move-in").click();
       const dialog = page.getByTestId("undo-move-in-dialog");
-      await dialog.getByLabel("Correct availability").selectOption("VACANT LEASED NOT READY");
+      const availability = dialog.getByLabel("Correct availability");
+      await expect(availability.locator("option")).toHaveCount(5);
+      await expect(availability.locator('option[value="VACANT LEASED READY"]')).toHaveText("Vacant Leased Ready");
+      await expect(availability.locator('option[value="VACANT NOT LEASED READY"]')).toHaveText("Vacant Not Leased Ready");
+      await availability.selectOption("VACANT LEASED NOT READY");
       await expect(dialog.getByTestId("undo-move-in-submit")).toBeDisabled();
       await dialog.getByRole("checkbox", { name: "I confirm this unit is vacant." }).check();
       await dialog.getByTestId("undo-move-in-submit").click();
@@ -168,17 +172,35 @@ test("inspector returns a photo correction and technician completes the reinspec
       const restored = await (await page.request.get(`/api/make-ready-items/${original.id}`)).json();
       expect(restored).toMatchObject({ id: original.id, isArchived: false, completionStatus: "NO", vacancyStatus: "VACANT LEASED NOT READY", unit: { occupancyStatus: "VACANT LEASED NOT READY", currentResidentName: null } });
       expect((await (await page.request.get(reportUrl)).json()).draft).toEqual(previousReport);
+
+      await page.getByTestId("correct-restored-availability").click();
+      await availability.selectOption("VACANT LEASED READY");
+      await dialog.getByRole("checkbox", { name: "I confirm this unit is vacant." }).check();
+      await dialog.getByTestId("undo-move-in-submit").click();
+      await expect(page.getByText("Availability corrected.", { exact: false })).toBeVisible();
+      const ready = await (await page.request.get(`/api/make-ready-items/${original.id}`)).json();
+      expect(ready).toMatchObject({ id: original.id, completionStatus: "NO", vacancyStatus: "VACANT LEASED READY", unit: { occupancyStatus: "VACANT LEASED READY" } });
+      const savedReadyReport = await (await page.request.get(reportUrl)).json();
+      expect(savedReadyReport.item.unitReady).toBe(true);
+      expect(savedReadyReport.draft).toEqual(previousReport);
+
+      await check.selectOption("NOT_CHECKED");
+      await expect(preparation).toContainText("Saved automatically.");
+      await page.getByTestId("completed-unit-report").click();
+      const correctedReport = page.getByTestId("final-report-editor");
+      const rejectedPdf = page.waitForResponse(response => response.url().endsWith("/resident-pdf") && response.request().method() === "POST");
+      await correctedReport.getByTestId("final-report-resident-pdf").click();
+      expect((await rejectedPdf).status()).toBe(409);
+      await expect(correctedReport.getByRole("alert").first()).toContainText("Technician preparation");
+      await correctedReport.getByRole("button", { name: "Close dialog", exact: true }).click();
       await check.selectOption("NA");
       await check.locator("xpath=../..").getByRole("textbox", { name: "Exception / detail" }).fill("Rechecked after correcting the move-in.");
       await expect(preparation).toContainText("Saved automatically.");
 
-      await page.getByTestId("drawer-pane-final").click();
-      await page.getByRole("button", { name: "Inspection details / report", exact: true }).click();
-      const correctedReport = page.getByTestId("final-report-editor");
+      await page.getByTestId("completed-unit-report").click();
       await correctedReport.getByLabel("I counted and confirmed the home/mailbox keys, fobs and remotes for handoff", { exact: true }).check();
       await correctedReport.getByRole("button", { name: "Save inspection draft", exact: true }).click();
-      await correctedReport.getByTestId("final-report-mark-ready").click();
-      await page.getByTestId("external-ready-reminder").getByRole("button", { name: "Got it", exact: true }).click();
+      await expect(correctedReport.getByRole("button", { name: "Save inspection draft", exact: true })).toBeDisabled();
       const download = page.waitForEvent("download");
       await correctedReport.getByTestId("final-report-resident-pdf").click();
       expect(await (await download).failure()).toBeNull();

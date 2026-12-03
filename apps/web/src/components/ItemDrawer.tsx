@@ -217,9 +217,14 @@ export function ItemDrawer({
   const [correctedVacancy, setCorrectedVacancy] = useState<MoveInCorrectionStatus | "">("");
   const [confirmedVacant, setConfirmedVacant] = useState(false);
   const [undoMoveInError, setUndoMoveInError] = useState("");
-  const [moveInUndone, setMoveInUndone] = useState(false);
+  const [moveInCorrection, setMoveInCorrection] = useState<{ vacancyStatus: MoveInCorrectionStatus; adjusted: boolean } | null>(null);
+  const undoRestoredReady = moveInCorrection?.vacancyStatus === "VACANT LEASED READY" || moveInCorrection?.vacancyStatus === "VACANT NOT LEASED READY";
   const canUndoMoveIn = canManageItems && Boolean(item.unitId) && item.vacancyStatus === "OCCUPIED";
-  const undoMoveInLabel = language === "es" ? "Deshacer mudanza" : "Undo move-in";
+  const canAdjustRestoredAvailability = canManageItems && item.canAdjustRestoredAvailability === true;
+  const undoMoveInLabel = canAdjustRestoredAvailability
+    ? (language === "es" ? "Corregir disponibilidad restaurada" : "Correct restored availability")
+    : (language === "es" ? "Deshacer mudanza" : "Undo move-in");
+  const unchangedAvailability = canAdjustRestoredAvailability && correctedVacancy === item.vacancyStatus;
   function openUndoMoveIn() {
     setCorrectedVacancy("");
     setConfirmedVacant(false);
@@ -776,7 +781,7 @@ export function ItemDrawer({
               {item.riskLevel && item.riskLevel !== "NONE" ? <span className={`risk-level-badge ${item.riskLevel.toLowerCase()}`}>{item.riskLevel} risk / {item.riskScore}</span> : null}
             </div>
             {(approved || item.isArchived) && ["ADMIN", "MANAGER", "LEASING"].includes(currentUser.role) ? <div className="drawer-header-actions"><button type="button" className="button button-primary" data-testid="completed-unit-report" onClick={() => setCompletedReportOpen(true)}>{item.isArchived ? (language === "es" ? "Ver / descargar informe final" : "View / download final-walk report") : (language === "es" ? "Editar / descargar informe final" : "Edit / download final-walk report")}</button></div> : null}
-            {canUndoMoveIn ? <div className="drawer-header-actions"><button type="button" className="button button-secondary" data-testid="undo-move-in" onClick={openUndoMoveIn}>{undoMoveInLabel}</button></div> : null}
+            {canUndoMoveIn || canAdjustRestoredAvailability ? <div className="drawer-header-actions"><button type="button" className="button button-secondary" data-testid={canAdjustRestoredAvailability ? "correct-restored-availability" : "undo-move-in"} onClick={openUndoMoveIn}>{undoMoveInLabel}</button></div> : null}
           </div>
           <button type="button" className="drawer-close" data-testid="item-drawer-close" onClick={onClose} aria-label={t(language, "drawer.closeDetails")}>×</button>
           <nav className="drawer-work-nav" aria-label={language === "es" ? "Secciones de la unidad" : "Unit work sections"}>
@@ -785,18 +790,18 @@ export function ItemDrawer({
         </header>
         {completedReportOpen ? <FinalWalkReportEditor language={language} key={item.id} propertyId={item.propertyId} propertyName={item.property.name} itemId={item.id} onClose={() => setCompletedReportOpen(false)} /> : null}
         <Modal open={undoMoveInOpen} title={undoMoveInLabel} testId="undo-move-in-dialog" onClose={() => { if (!saving) setUndoMoveInOpen(false); }} actions={
-          <button type="button" className="button button-primary" data-testid="undo-move-in-submit" disabled={saving !== null || !confirmedVacant || !correctedVacancy} onClick={async () => {
-            if (!confirmedVacant || !correctedVacancy || saving) return;
+          <button type="button" className="button button-primary" data-testid="undo-move-in-submit" disabled={saving !== null || !confirmedVacant || !correctedVacancy || unchangedAvailability} onClick={async () => {
+            if (!confirmedVacant || !correctedVacancy || saving || unchangedAvailability) return;
             const session = getVerifiedSession();
             setSaving("undoMoveIn");
             setUndoMoveInError("");
             try {
-              await undoMakeReadyMoveIn(item.id, correctedVacancy);
+              const result = await undoMakeReadyMoveIn(item.id, correctedVacancy);
               if (!isCurrentSession(session)) return;
               setUndoMoveInOpen(false);
-              setMoveInUndone(true);
+              setMoveInCorrection(result);
               setPane("work");
-              for (const key of ["make-ready-items", "operations", "my-work", "dashboard", "activity", "unit-history", "resident-codes", "final-report", "final-walk", "calendar"]) void queryClient.invalidateQueries({ queryKey: [key] });
+              for (const key of ["make-ready-items", "operations", "meta", "my-work", "dashboard", "activity", "unit-history", "resident-codes", "final-report", "final-walk", "calendar"]) void queryClient.invalidateQueries({ queryKey: [key] });
               onRefreshItem();
             } catch (cause) {
               if (isCurrentSession(session)) setUndoMoveInError(cause instanceof Error ? cause.message : undoMoveInLabel);
@@ -805,19 +810,28 @@ export function ItemDrawer({
             }
           }}>{saving === "undoMoveIn" ? (language === "es" ? "Guardando…" : "Saving…") : undoMoveInLabel}</button>
         }>
-          <p>{language === "es" ? "Se corregirá el directorio, se quitarán los datos del residente actual y se reabrirá la rotación original. El solicitante, las listas y el informe guardado se conservan." : "This corrects the Unit Directory, clears the current resident from the vacant unit, and reopens the original turn. The incoming applicant, work records, and saved final-walk report stay with the turn."}</p>
+          <p>{canAdjustRestoredAvailability
+            ? (language === "es" ? "Se actualizará la disponibilidad en el directorio y en esta rotación. Las listas y el informe guardado se conservan." : "This updates availability in the Unit Directory and on this turn. Work records and the saved final-walk report are kept.")
+            : (language === "es" ? "Se corregirá el directorio, se quitarán los datos del residente actual y se restaurará la rotación original. El solicitante, las listas y el informe guardado se conservan." : "This corrects the Unit Directory, clears the current resident from the vacant unit, and restores the original turn. The incoming applicant, work records, and saved final-walk report stay with the turn.")}</p>
           <label className="drawer-field">
             <span>{language === "es" ? "Disponibilidad correcta" : "Correct availability"}</span>
             <select value={correctedVacancy} onChange={event => setCorrectedVacancy(event.target.value as MoveInCorrectionStatus | "")} disabled={saving !== null}>
               <option value="">{language === "es" ? "Selecciona disponibilidad" : "Choose availability"}</option>
+              <option value="VACANT LEASED READY">{language === "es" ? "Vacante rentada, lista" : "Vacant Leased Ready"}</option>
               <option value="VACANT LEASED NOT READY">{language === "es" ? "Vacante rentada, no lista" : "Vacant Leased Not Ready"}</option>
+              <option value="VACANT NOT LEASED READY">{language === "es" ? "Vacante no rentada, lista" : "Vacant Not Leased Ready"}</option>
               <option value="VACANT NOT LEASED NOT READY">{language === "es" ? "Vacante no rentada, no lista" : "Vacant Not Leased Not Ready"}</option>
             </select>
           </label>
           <label><input type="checkbox" checked={confirmedVacant} onChange={event => setConfirmedVacant(event.target.checked)} disabled={saving !== null} /> {language === "es" ? "Confirmo que la unidad está vacante." : "I confirm this unit is vacant."}</label>
           {undoMoveInError ? <p className="drawer-error" role="alert">{undoMoveInError}</p> : null}
         </Modal>
-        {moveInUndone ? <p role="status" className="drawer-empty">{language === "es" ? "Mudanza deshecha. Corrige la preparación y marca la unidad Lista antes de descargar el PDF del residente." : "Move-in undone. Correct the preparation checks and mark the unit Ready before downloading the resident PDF."}</p> : null}
+        {moveInCorrection ? <p role="status" className="drawer-empty">
+          {moveInCorrection.adjusted ? (language === "es" ? "Disponibilidad corregida." : "Availability corrected.") : (language === "es" ? "Mudanza deshecha." : "Move-in undone.")}{" "}
+          {undoRestoredReady
+            ? (language === "es" ? "Completa las verificaciones pendientes antes de descargar el PDF del residente." : "Finish any outstanding checks before downloading the resident PDF.")
+            : (language === "es" ? "Corrige la preparación y marca la unidad Lista antes de descargar el PDF del residente." : "Correct the preparation checks and mark the unit Ready before downloading the resident PDF.")}
+        </p> : null}
 
         {canManageItems && item.unitId && !item.isArchived ? <details className="drawer-section" data-testid="record-renewal">
           <summary>{language === "es" ? "Renovación / cancelar rotación" : "Record renewal / cancel turn"}</summary>

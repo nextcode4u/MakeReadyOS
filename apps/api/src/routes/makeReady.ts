@@ -2,7 +2,7 @@ import { stringify } from "csv-stringify/sync";
 import { customExportHeaders } from "../lib/exportHeaders.js";
 import { readyVacancyStatus } from "../lib/readyVacancyStatus.js";
 import { archiveOccupiedTurn } from "../lib/archiveOccupiedTurn.js";
-import { moveInCorrectionStatuses, undoMoveIn } from "../lib/undoMoveIn.js";
+import { canAdjustRestoredAvailability, moveInCorrectionStatuses, moveInUndoAction, restoredAvailabilityAction, undoMoveIn } from "../lib/undoMoveIn.js";
 import { leaseDateSchema, validateMergedLeaseDates } from "../lib/leaseDates.js";
 import { inspectionDateOrToday, savedReportDraftSchema } from "../lib/finalWalkReport.js";
 import { projectedTurnStart } from "../lib/turnStartProjection.js";
@@ -998,6 +998,9 @@ export async function makeReadyRoutes(app: FastifyInstance) {
     return {
       ...withLiveTurnFields(item),
       projectedTurnStartDate: projectedTurnStart(item, item.property.operatingCalendar),
+      canAdjustRestoredAvailability: (request.currentUser!.role === UserRole.ADMIN || request.currentUser!.role === UserRole.MANAGER)
+        && item.unit?.isActive === true && item.unit.propertyId === item.propertyId && item.unit.occupancyStatus === item.vacancyStatus
+        && await canAdjustRestoredAvailability(prisma, item),
     };
   });
 
@@ -1706,11 +1709,11 @@ export async function makeReadyRoutes(app: FastifyInstance) {
       const correction = await undoMoveIn(db, current, input.data.vacancyStatus);
       await writeAuditLog({
         request, actorUserId: user.id, propertyId: current.propertyId,
-        entityType: "MAKE_READY_ITEM", entityId: id, action: "BOARD_ITEM_MOVE_IN_UNDONE",
-        message: `${current.unitNumber}: incorrect Occupied status corrected; original turn reopened as ${correction.vacancyStatus}.`,
+        entityType: "MAKE_READY_ITEM", entityId: id, action: correction.adjusted ? restoredAvailabilityAction : moveInUndoAction,
+        message: `${current.unitNumber}: ${correction.adjusted ? "restored availability corrected to" : "incorrect Occupied status corrected; original turn restored as"} ${correction.vacancyStatus}. No new inspection sign-off was recorded.`,
         metadata: { ...correction, previousVacancyStatus: current.vacancyStatus, previousBoardGroup: current.boardGroup, previousCompletionStatus: current.completionStatus, previousArchivedAt: current.archivedAt?.toISOString() ?? null },
       }, db);
-      return { id, vacancyStatus: correction.vacancyStatus };
+      return { id, vacancyStatus: correction.vacancyStatus, adjusted: correction.adjusted };
     });
   });
 

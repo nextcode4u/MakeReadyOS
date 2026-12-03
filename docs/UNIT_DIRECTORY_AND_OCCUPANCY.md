@@ -22,7 +22,9 @@ Each property has its own Archive section. Archiving a make-ready item moves tha
 
 The Setup workspace also includes an Archive / Occupied Units panel. Its list is scoped to the selected property so managers can review archived turns or occupied directory units without mixing records from unrelated properties.
 
-If move-in was recorded by mistake, a manager or admin can open the original turn from **Archive only**, select **Undo move-in**, and confirm the unit is vacant. Choose **Vacant Leased Not Ready** or **Vacant Not Leased Not Ready**. This corrects the Unit Directory and reopens the same turn in Make Ready. The incoming applicant, work records, and saved final-walk report are retained. Canceled assignments are not automatically restored, and an active or newer turn must be resolved before undoing move-in. Correct the preparation checks and mark the unit Ready before downloading the resident PDF.
+If move-in was recorded by mistake, a manager or admin can open the original turn from **Archive only**, select **Undo move-in**, and confirm the unit is vacant. Choose the correct leased or not leased status, with either Ready or Not Ready. This corrects the Unit Directory and restores the same turn to Ready Units or Make Ready. The incoming applicant, work records, and saved final-walk report are retained. A Ready selection restores availability without recording a new inspection sign-off or waiving the checks required for the resident PDF. Canceled assignments are not automatically restored, and an active or newer turn must be resolved before undoing move-in.
+
+If the undo was already saved with the wrong availability, open the active turn and use **Correct restored availability**. This is available while the turn and directory still match the previous correction.
 
 ## Availability Statuses
 

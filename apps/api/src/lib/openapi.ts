@@ -3631,14 +3631,14 @@ export const openApiDocument = {
     "/api/make-ready-items/{id}/undo-move-in": {
       post: {
         tags: ["Make Ready Items"],
-        summary: "Correct a mistaken move-in and reopen the original turn",
-        description: "Manager or admin only. Updates directory occupancy and the make-ready turn together without deleting the saved inspection.",
+        summary: "Correct a mistaken move-in or revise the resulting availability",
+        description: "Manager or admin only. Updates directory occupancy and the original make-ready turn together without changing saved inspection records. Ready availability does not record a new inspection sign-off.",
         security: [{ cookieSession: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         requestBody: { required: true, content: { "application/json": { schema: {
           type: "object", required: ["vacancyStatus", "confirmedVacant"], additionalProperties: false,
           properties: {
-            vacancyStatus: { type: "string", enum: ["VACANT LEASED NOT READY", "VACANT NOT LEASED NOT READY"] },
+            vacancyStatus: { type: "string", enum: ["VACANT LEASED READY", "VACANT LEASED NOT READY", "VACANT NOT LEASED READY", "VACANT NOT LEASED NOT READY"] },
             confirmedVacant: { type: "boolean", enum: [true] },
           },
         } } } },
