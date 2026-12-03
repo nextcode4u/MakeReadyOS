@@ -47,8 +47,7 @@ test("inspector returns a photo correction and technician completes the reinspec
       await expect(preparation.locator('[data-testid^="tech-check-"]')).toHaveCount(8);
       for (const check of await preparation.locator('[data-testid^="tech-check-"]').all()) await check.selectOption("CHECKED");
       for (const label of ["Home keys made", "Mailbox key count", "Access fobs prepared", "Garage remotes prepared"]) await preparation.getByLabel(label, { exact: true }).fill("0");
-      await preparation.getByRole("button", { name: "Save preparation & resident details", exact: true }).click();
-      await expect(preparation).toContainText("Preparation and resident details saved.");
+      await expect(preparation).toContainText("Saved automatically.");
       await tech.getByTestId("item-drawer-close").click();
       await card.getByLabel(`Repair status ${unit}`, { exact: true }).selectOption("DONE");
       await expect(card).toContainText("Pending final walk");
@@ -90,8 +89,7 @@ test("inspector returns a photo correction and technician completes the reinspec
       await info.attach("technician-photo", { body: await tech.screenshot(), contentType: "image/png" });
       await photo.getByRole("button", { name: "Close dialog", exact: true }).click();
       await preparation.getByLabel("Technician resolution", { exact: true }).fill("Damaged face replaced from shop stock.");
-      await preparation.getByRole("button", { name: "Save preparation & resident details", exact: true }).click();
-      await expect(preparation).toContainText("Preparation and resident details saved.");
+      await expect(preparation).toContainText("Saved automatically.");
       await tech.getByTestId("item-drawer-close").click();
       await card.getByLabel(`Repair status ${unit}`, { exact: true }).selectOption("DONE");
     });
@@ -143,6 +141,47 @@ test("inspector returns a photo correction and technician completes the reinspec
       await page.getByTestId("item-drawer-close").click();
       await page.getByTestId("top-archive-mode").selectOption("occupied");
       await expect(page.getByText(unit, { exact: true }).locator("visible=true").first()).toBeVisible();
+    });
+    await test.step("Manager undoes the mistaken move-in without losing the saved inspection", async () => {
+      await page.getByTestId("top-archive-mode").selectOption("archived");
+      await page.getByRole("textbox", { name: "Search board items", exact: true }).fill(unit);
+      const archived = await (await page.request.get(`/api/make-ready-items?archiveState=archived&q=${unit}`)).json();
+      const original = archived.find((item: { unitNumber: string }) => item.unitNumber === unit);
+      expect(original).toBeTruthy();
+      const reportUrl = `/api/final-walk-reports/${original.propertyId}?itemId=${original.id}`;
+      const previousReport = (await (await page.request.get(reportUrl)).json()).draft;
+      expect(previousReport.version).toBeGreaterThan(0);
+
+      await page.getByRole("button", { name: `Open details for ${unit}`, exact: true }).click();
+      await page.getByTestId("undo-move-in").click();
+      const dialog = page.getByTestId("undo-move-in-dialog");
+      await dialog.getByLabel("Correct availability").selectOption("VACANT LEASED NOT READY");
+      await expect(dialog.getByTestId("undo-move-in-submit")).toBeDisabled();
+      await dialog.getByRole("checkbox", { name: "I confirm this unit is vacant." }).check();
+      await dialog.getByTestId("undo-move-in-submit").click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText("Move-in undone.", { exact: false })).toBeVisible();
+      const preparation = page.getByTestId("resident-codes-panel");
+      const check = preparation.locator('[data-testid^="tech-check-"]').first();
+      await expect(check).toBeEnabled();
+
+      const restored = await (await page.request.get(`/api/make-ready-items/${original.id}`)).json();
+      expect(restored).toMatchObject({ id: original.id, isArchived: false, completionStatus: "NO", vacancyStatus: "VACANT LEASED NOT READY", unit: { occupancyStatus: "VACANT LEASED NOT READY", currentResidentName: null } });
+      expect((await (await page.request.get(reportUrl)).json()).draft).toEqual(previousReport);
+      await check.selectOption("NA");
+      await check.locator("xpath=../..").getByRole("textbox", { name: "Exception / detail" }).fill("Rechecked after correcting the move-in.");
+      await expect(preparation).toContainText("Saved automatically.");
+
+      await page.getByTestId("drawer-pane-final").click();
+      await page.getByRole("button", { name: "Inspection details / report", exact: true }).click();
+      const correctedReport = page.getByTestId("final-report-editor");
+      await correctedReport.getByLabel("I counted and confirmed the home/mailbox keys, fobs and remotes for handoff", { exact: true }).check();
+      await correctedReport.getByRole("button", { name: "Save inspection draft", exact: true }).click();
+      await correctedReport.getByTestId("final-report-mark-ready").click();
+      await page.getByTestId("external-ready-reminder").getByRole("button", { name: "Got it", exact: true }).click();
+      const download = page.waitForEvent("download");
+      await correctedReport.getByTestId("final-report-resident-pdf").click();
+      expect(await (await download).failure()).toBeNull();
     });
   } finally { await tech.close(); await inspector.close(); }
 });

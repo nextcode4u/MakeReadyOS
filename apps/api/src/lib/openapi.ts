@@ -3628,6 +3628,29 @@ export const openApiDocument = {
         responses: { "200": { description: "Item restored.", ...json(ref("MakeReadyItemResponse")) }, "403": { $ref: "#/components/responses/Forbidden" } },
       },
     },
+    "/api/make-ready-items/{id}/undo-move-in": {
+      post: {
+        tags: ["Make Ready Items"],
+        summary: "Correct a mistaken move-in and reopen the original turn",
+        description: "Manager or admin only. Updates directory occupancy and the make-ready turn together without deleting the saved inspection.",
+        security: [{ cookieSession: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: { required: true, content: { "application/json": { schema: {
+          type: "object", required: ["vacancyStatus", "confirmedVacant"], additionalProperties: false,
+          properties: {
+            vacancyStatus: { type: "string", enum: ["VACANT LEASED NOT READY", "VACANT NOT LEASED NOT READY"] },
+            confirmedVacant: { type: "boolean", enum: [true] },
+          },
+        } } } },
+        responses: {
+          "200": { description: "Occupancy corrected and the original turn reopened." },
+          "400": { description: "Vacant status and confirmation are required." },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { description: "Turn not found." },
+          "409": { description: "The current unit and turn state do not allow this correction." },
+        },
+      },
+    },
     "/api/calendar": {
       get: {
         tags: ["Make Ready Items"],

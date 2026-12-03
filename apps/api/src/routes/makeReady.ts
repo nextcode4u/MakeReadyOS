@@ -2,6 +2,7 @@ import { stringify } from "csv-stringify/sync";
 import { customExportHeaders } from "../lib/exportHeaders.js";
 import { readyVacancyStatus } from "../lib/readyVacancyStatus.js";
 import { archiveOccupiedTurn } from "../lib/archiveOccupiedTurn.js";
+import { moveInCorrectionStatuses, undoMoveIn } from "../lib/undoMoveIn.js";
 import { leaseDateSchema, validateMergedLeaseDates } from "../lib/leaseDates.js";
 import { inspectionDateOrToday, savedReportDraftSchema } from "../lib/finalWalkReport.js";
 import { projectedTurnStart } from "../lib/turnStartProjection.js";
@@ -1682,6 +1683,35 @@ export async function makeReadyRoutes(app: FastifyInstance) {
       },
     });
     return item;
+  });
+
+  app.post("/make-ready-items/:id/undo-move-in", async (request, reply) => {
+    const user = request.currentUser!;
+    if (user.role !== UserRole.ADMIN && user.role !== UserRole.MANAGER) {
+      return reply.code(403).send({ message: "Manager or admin access required" });
+    }
+    const input = z.object({ vacancyStatus: z.enum(moveInCorrectionStatuses), confirmedVacant: z.literal(true) }).strict().safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ message: "Confirm the unit is vacant and choose its availability status." });
+    const { id } = z.object({ id: z.string() }).parse(request.params);
+    const existing = await prisma.makeReadyItem.findUnique({ where: { id }, select: { propertyId: true } });
+    if (!existing) return reply.code(404).send({ message: "Item not found" });
+    const propertyIds = scopedAllowedPropertyIds(request);
+    if (propertyIds !== null && !propertyIds.includes(existing.propertyId)) return reply.code(403).send({ message: "Property access denied" });
+    return prisma.$transaction(async db => {
+      await lockTurnProperty(db, existing.propertyId);
+      const current = await db.makeReadyItem.findUnique({ where: { id } });
+      if (!current || current.propertyId !== existing.propertyId) {
+        throw Object.assign(new Error("The turn changed. Reload before retrying."), { statusCode: 409 });
+      }
+      const correction = await undoMoveIn(db, current, input.data.vacancyStatus);
+      await writeAuditLog({
+        request, actorUserId: user.id, propertyId: current.propertyId,
+        entityType: "MAKE_READY_ITEM", entityId: id, action: "BOARD_ITEM_MOVE_IN_UNDONE",
+        message: `${current.unitNumber}: incorrect Occupied status corrected; original turn reopened as ${correction.vacancyStatus}.`,
+        metadata: { ...correction, previousVacancyStatus: current.vacancyStatus, previousBoardGroup: current.boardGroup, previousCompletionStatus: current.completionStatus, previousArchivedAt: current.archivedAt?.toISOString() ?? null },
+      }, db);
+      return { id, vacancyStatus: correction.vacancyStatus };
+    });
   });
 
   app.post("/make-ready-items/:id/restore", async (request, reply) => {

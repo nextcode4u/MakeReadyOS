@@ -4168,6 +4168,13 @@ export function restoreMakeReadyItem(id: string) {
   return request<MakeReadyItem>(`/make-ready-items/${id}/restore`, { method: "POST" });
 }
 
+export type MoveInCorrectionStatus = "VACANT LEASED NOT READY" | "VACANT NOT LEASED NOT READY";
+export function undoMakeReadyMoveIn(id: string, vacancyStatus: MoveInCorrectionStatus) {
+  return request<{ id: string; vacancyStatus: MoveInCorrectionStatus }>(`/make-ready-items/${id}/undo-move-in`, {
+    method: "POST", body: JSON.stringify({ vacancyStatus, confirmedVacant: true }),
+  });
+}
+
 export function getOperationsProperties(includeArchived = true) {
   return request<{ properties: Property[] }>(`/operations/properties?includeArchived=${includeArchived}`);
 }

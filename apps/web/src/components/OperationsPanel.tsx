@@ -2485,9 +2485,13 @@ export function OperationsPanel({
                 <span className={item.isArchived ? "status-chip inactive" : "status-chip active"}>{item.isArchived ? (isSpanish ? "Archivada" : "Archived") : item.makeReadyStatus || (isSpanish ? "Activa" : "Active")}</span>
                 <button type="button" className="button button-secondary" onClick={() => onOpenItem(item.id)}>{isSpanish ? "Detalles" : "Details"}</button>
                 {item.unitId ? <button type="button" className="button button-secondary" onClick={() => setHistoryInspectorUnitId(item.unitId!)}>{isSpanish ? "Historial" : "History"}</button> : null}
-                <button data-testid={`${item.isArchived ? "item-restore" : "item-archive"}-${item.unitNumber.toLowerCase()}`} className={item.isArchived ? "button button-secondary" : "button button-danger"} onClick={() => item.isArchived ? void onArchiveItem(item.id, true) : setConfirmTarget({ type: "item", operation: "archive", record: item })}>
-                  {item.isArchived ? (isSpanish ? "Restaurar" : "Restore") : (isSpanish ? "Archivar" : "Archive")}
-                </button>
+                {item.isArchived && item.unitId && item.vacancyStatus === "OCCUPIED" ? (
+                  <button type="button" className="button button-secondary" onClick={() => onOpenItem(item.id)}>{isSpanish ? "Deshacer mudanza" : "Undo move-in"}</button>
+                ) : (
+                  <button data-testid={`${item.isArchived ? "item-restore" : "item-archive"}-${item.unitNumber.toLowerCase()}`} className={item.isArchived ? "button button-secondary" : "button button-danger"} onClick={() => item.isArchived ? void onArchiveItem(item.id, true) : setConfirmTarget({ type: "item", operation: "archive", record: item })}>
+                    {item.isArchived ? (isSpanish ? "Restaurar" : "Restore") : (isSpanish ? "Archivar" : "Archive")}
+                  </button>
+                )}
               </div>
             ))}
           </div>

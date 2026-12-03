@@ -21,7 +21,7 @@ import { TurnReportPanel } from "./TurnReportPanel";
 import { TurnMaterialsPanel } from "./TurnMaterialsPanel";
 import { ResidentCodesPanel } from "./ResidentCodesPanel";
 import { AccessCodesPanel } from "./AccessCodesPanel";
-import { canViewKeycodes, reopenMakeReadyFinalWalk, renewMakeReadyItem } from "../lib/api";
+import { canViewKeycodes, reopenMakeReadyFinalWalk, renewMakeReadyItem, undoMakeReadyMoveIn, type MoveInCorrectionStatus } from "../lib/api";
 import { awaitingFinalWalk, isTurnReady, turnStageLabel } from "../lib/turnStatus";
 import { HelpTip } from "./HelpTip";
 import { TurnHandoffSummary } from "./TurnHandoffSummary";
@@ -213,6 +213,19 @@ export function ItemDrawer({
   }
   const [saving, setSaving] = useState<string | null>(null);
   const [completedReportOpen, setCompletedReportOpen] = useState(false);
+  const [undoMoveInOpen, setUndoMoveInOpen] = useState(false);
+  const [correctedVacancy, setCorrectedVacancy] = useState<MoveInCorrectionStatus | "">("");
+  const [confirmedVacant, setConfirmedVacant] = useState(false);
+  const [undoMoveInError, setUndoMoveInError] = useState("");
+  const [moveInUndone, setMoveInUndone] = useState(false);
+  const canUndoMoveIn = canManageItems && Boolean(item.unitId) && item.vacancyStatus === "OCCUPIED";
+  const undoMoveInLabel = language === "es" ? "Deshacer mudanza" : "Undo move-in";
+  function openUndoMoveIn() {
+    setCorrectedVacancy("");
+    setConfirmedVacant(false);
+    setUndoMoveInError("");
+    setUndoMoveInOpen(true);
+  }
   const [overrideReason, setOverrideReason] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [renewalStart, setRenewalStart] = useState("");
@@ -763,6 +776,7 @@ export function ItemDrawer({
               {item.riskLevel && item.riskLevel !== "NONE" ? <span className={`risk-level-badge ${item.riskLevel.toLowerCase()}`}>{item.riskLevel} risk / {item.riskScore}</span> : null}
             </div>
             {(approved || item.isArchived) && ["ADMIN", "MANAGER", "LEASING"].includes(currentUser.role) ? <div className="drawer-header-actions"><button type="button" className="button button-primary" data-testid="completed-unit-report" onClick={() => setCompletedReportOpen(true)}>{item.isArchived ? (language === "es" ? "Ver / descargar informe final" : "View / download final-walk report") : (language === "es" ? "Editar / descargar informe final" : "Edit / download final-walk report")}</button></div> : null}
+            {canUndoMoveIn ? <div className="drawer-header-actions"><button type="button" className="button button-secondary" data-testid="undo-move-in" onClick={openUndoMoveIn}>{undoMoveInLabel}</button></div> : null}
           </div>
           <button type="button" className="drawer-close" data-testid="item-drawer-close" onClick={onClose} aria-label={t(language, "drawer.closeDetails")}>×</button>
           <nav className="drawer-work-nav" aria-label={language === "es" ? "Secciones de la unidad" : "Unit work sections"}>
@@ -770,6 +784,40 @@ export function ItemDrawer({
           </nav>
         </header>
         {completedReportOpen ? <FinalWalkReportEditor language={language} key={item.id} propertyId={item.propertyId} propertyName={item.property.name} itemId={item.id} onClose={() => setCompletedReportOpen(false)} /> : null}
+        <Modal open={undoMoveInOpen} title={undoMoveInLabel} testId="undo-move-in-dialog" onClose={() => { if (!saving) setUndoMoveInOpen(false); }} actions={
+          <button type="button" className="button button-primary" data-testid="undo-move-in-submit" disabled={saving !== null || !confirmedVacant || !correctedVacancy} onClick={async () => {
+            if (!confirmedVacant || !correctedVacancy || saving) return;
+            const session = getVerifiedSession();
+            setSaving("undoMoveIn");
+            setUndoMoveInError("");
+            try {
+              await undoMakeReadyMoveIn(item.id, correctedVacancy);
+              if (!isCurrentSession(session)) return;
+              setUndoMoveInOpen(false);
+              setMoveInUndone(true);
+              setPane("work");
+              for (const key of ["make-ready-items", "operations", "my-work", "dashboard", "activity", "unit-history", "resident-codes", "final-report", "final-walk", "calendar"]) void queryClient.invalidateQueries({ queryKey: [key] });
+              onRefreshItem();
+            } catch (cause) {
+              if (isCurrentSession(session)) setUndoMoveInError(cause instanceof Error ? cause.message : undoMoveInLabel);
+            } finally {
+              if (isCurrentSession(session)) setSaving(null);
+            }
+          }}>{saving === "undoMoveIn" ? (language === "es" ? "Guardando…" : "Saving…") : undoMoveInLabel}</button>
+        }>
+          <p>{language === "es" ? "Se corregirá el directorio, se quitarán los datos del residente actual y se reabrirá la rotación original. El solicitante, las listas y el informe guardado se conservan." : "This corrects the Unit Directory, clears the current resident from the vacant unit, and reopens the original turn. The incoming applicant, work records, and saved final-walk report stay with the turn."}</p>
+          <label className="drawer-field">
+            <span>{language === "es" ? "Disponibilidad correcta" : "Correct availability"}</span>
+            <select value={correctedVacancy} onChange={event => setCorrectedVacancy(event.target.value as MoveInCorrectionStatus | "")} disabled={saving !== null}>
+              <option value="">{language === "es" ? "Selecciona disponibilidad" : "Choose availability"}</option>
+              <option value="VACANT LEASED NOT READY">{language === "es" ? "Vacante rentada, no lista" : "Vacant Leased Not Ready"}</option>
+              <option value="VACANT NOT LEASED NOT READY">{language === "es" ? "Vacante no rentada, no lista" : "Vacant Not Leased Not Ready"}</option>
+            </select>
+          </label>
+          <label><input type="checkbox" checked={confirmedVacant} onChange={event => setConfirmedVacant(event.target.checked)} disabled={saving !== null} /> {language === "es" ? "Confirmo que la unidad está vacante." : "I confirm this unit is vacant."}</label>
+          {undoMoveInError ? <p className="drawer-error" role="alert">{undoMoveInError}</p> : null}
+        </Modal>
+        {moveInUndone ? <p role="status" className="drawer-empty">{language === "es" ? "Mudanza deshecha. Corrige la preparación y marca la unidad Lista antes de descargar el PDF del residente." : "Move-in undone. Correct the preparation checks and mark the unit Ready before downloading the resident PDF."}</p> : null}
 
         {canManageItems && item.unitId && !item.isArchived ? <details className="drawer-section" data-testid="record-renewal">
           <summary>{language === "es" ? "Renovación / cancelar rotación" : "Record renewal / cancel turn"}</summary>
@@ -1469,7 +1517,9 @@ export function ItemDrawer({
                   {boardGroups.map((group) => <option key={group} value={group}>{boardGroupLabel(group, item.propertyId, boardSections)}</option>)}
                 </select>
               </label>
-              <button className={item.isArchived ? "button button-secondary" : "button button-danger"} data-testid="drawer-archive-toggle" onClick={() => void onBatch({ action: item.isArchived ? "RESTORE" : "ARCHIVE", ids: [item.id] })}>{item.isArchived ? t(language, "drawer.restoreItem") : t(language, "drawer.archiveItem")}</button>
+              {item.isArchived && canUndoMoveIn
+                ? <button type="button" className="button button-secondary" onClick={openUndoMoveIn}>{undoMoveInLabel}</button>
+                : <button className={item.isArchived ? "button button-secondary" : "button button-danger"} data-testid="drawer-archive-toggle" onClick={() => void onBatch({ action: item.isArchived ? "RESTORE" : "ARCHIVE", ids: [item.id] })}>{item.isArchived ? t(language, "drawer.restoreItem") : t(language, "drawer.archiveItem")}</button>}
             </div>
           </section>
         ) : null}
