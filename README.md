@@ -9,7 +9,7 @@ MakeReadyOS helps property teams take an apartment from move-out through repairs
 1. **Find your work.** My Work shows personal assignments, move-in dates and approaching deadlines. Counts and attention indicators help distinguish waiting work from overdue work and final-walk corrections.
 2. **Open the unit.** Work & parts brings together the next action, preparation checks, parts, and unit-specific work notes. A task such as replacing damaged cabinet faces from stock does not need an invented quantity or measurement.
 3. **Record progress.** Track collected or outstanding parts, add photos, and keep general discussion separate from repair tasks. Use the turn board, Kanban, or Schedule to coordinate the team.
-4. **Hand off to final walk.** Repairs finished is not the same as unit ready. The handoff identifies the next inspector and outstanding blockers; leasing or another authorized inspector completes the final walk or sends corrections back.
+4. **Hand off to final walk.** Repairs finished is not the same as unit ready. The handoff identifies the next inspector and outstanding blockers; leasing or another authorized inspector completes the final walk or sends corrections back. Under **Mailbox & resident handoff details**, use **Add unit mailbox number** when the directory has no assignment. This saves it for future turns without replacing an existing assignment. Use the report-only override for a value that should not change the directory.
 5. **Recognize the whole team.** Optional Frog Pond progress and shared completed-turn milestones recognize the property team, while personal outfits and discoveries stay personal. There is no speed leaderboard.
 
 ## What MakeReadyOS Is / Is Not

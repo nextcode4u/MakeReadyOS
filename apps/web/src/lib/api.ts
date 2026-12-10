@@ -49,9 +49,10 @@ export type FinalReportData = {
   checks: { id: string; section: string; label: string }[];
   technicianChecks: { id: string; label: string }[];
   items: { id: string; unitNumber: string; boardGroup: string }[];
-  item: { id: string; unitNumber: string; isArchived?: boolean; unitReady: boolean; stockInspection?: boolean; directoryMailbox: string | null; technician: string | null; reviewer: string | null; checklists: { id: string; name: string; items: { id: string; title: string; completed: boolean; completedAt: string | null }[] }[] } | null;
+  item: { id: string; unitNumber: string; isArchived?: boolean; unitReady: boolean; stockInspection?: boolean; directoryMailbox: string | null; canAddUnitMailbox?: boolean; technician: string | null; reviewer: string | null; checklists: { id: string; name: string; items: { id: string; title: string; completed: boolean; completedAt: string | null }[] }[] } | null;
 };
 export const getFinalReport = (propertyId: string, itemId?: string) => request<FinalReportData>(`/final-walk-reports/${propertyId}${itemId ? `?itemId=${encodeURIComponent(itemId)}` : ""}`);
+export const addInspectionMailbox = (propertyId: string, itemId: string, mailboxNumber: string) => request<{ mailboxNumber: string }>(`/final-walk-reports/${propertyId}/items/${itemId}/mailbox`, { method: "POST", body: JSON.stringify({ mailboxNumber }) });
 export const saveFinalReportSettings = (propertyId: string, input: FinalReportData["settings"]) => request<FinalReportData["settings"]>(`/final-walk-reports/${propertyId}/settings`, { method: "PUT", body: JSON.stringify(input) });
 export const saveFinalReportDraft = (propertyId: string, itemId: string, input: { version: number; value: FinalReportDraft }) => request<FinalReportData["draft"]>(`/final-walk-reports/${propertyId}/items/${itemId}`, { method: "PUT", body: JSON.stringify(input) });
 export const returnFinalWalkToTech = (propertyId: string, itemId: string, version: number) => request<{ returned: boolean }>(`/final-walk-reports/${propertyId}/items/${itemId}/return-to-tech`, { method: "POST", body: JSON.stringify({ version }) });

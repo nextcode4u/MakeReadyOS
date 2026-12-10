@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { allowedPropertyIds } from "../lib/auth.js";
 import { prisma } from "../lib/prisma.js";
-import { mailboxImportSchema, mailboxPlan } from "../lib/mailboxes.js";
+import { mailboxImportSchema, mailboxNumberSchema, mailboxPlan } from "../lib/mailboxes.js";
 import { z } from "zod";
 
 async function propertyAccess(request: FastifyRequest, reply: FastifyReply) {
@@ -19,7 +19,7 @@ export async function mailboxRoutes(app: FastifyInstance) {
   app.patch("/mailboxes/:propertyId/:unitId", async (request, reply) => {
     const property = await propertyAccess(request, reply); if (!property) return;
     const { unitId } = z.object({ unitId: z.string().min(1) }).parse(request.params);
-    const input = z.object({ mailboxNumber: z.string().trim().max(40).regex(/^[^\r\n\x00-\x1f]*$/).nullable(), expected: z.string().nullable() }).strict().parse(request.body);
+    const input = z.object({ mailboxNumber: mailboxNumberSchema.nullable(), expected: z.string().nullable() }).strict().parse(request.body);
     return prisma.$transaction(async db => {
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${property.id}), 824021)::text`;
       const result = await db.unit.updateMany({ where: { id: unitId, propertyId: property.id, isActive: true, mailboxNumber: input.expected }, data: { mailboxNumber: input.mailboxNumber || null } });

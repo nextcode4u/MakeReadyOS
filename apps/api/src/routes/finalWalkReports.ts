@@ -12,8 +12,13 @@ import { finalWalkCategory } from "../lib/finalWalks.js";
 import { isStockInspection } from "../lib/stockInspection.js";
 import { inspectionDateOrToday } from "../lib/finalWalkReport.js";
 import { awaitingFinalWalk, isTurnReady, turnApproved, type TurnStages } from "../lib/turnStatus.js";
+import { mailboxNumberSchema } from "../lib/mailboxes.js";
+import type { Prisma } from "@prisma/client";
 
-async function inspectorAccess(request: FastifyRequest, db: typeof prisma | import("@prisma/client").Prisma.TransactionClient, propertyId: string, itemId?: string, editing = false) {
+type ReportDb = typeof prisma | Prisma.TransactionClient;
+const inspectorAssignment = (db: ReportDb, itemId: string) => db.workAssignmentBlock.findFirst({ where: { itemId, category: finalWalkCategory, status: { in: ["PLANNED", "IN_PROGRESS", "DONE"] } }, orderBy: { createdAt: "desc" } });
+
+async function inspectorAccess(request: FastifyRequest, db: ReportDb, propertyId: string, itemId?: string, editing = false) {
   const user = request.currentUser;
   if (!user || request.authType === "apiToken") throw Object.assign(new Error("A user session is required"), { statusCode: 403 });
   if (user.role === "ADMIN") return;
@@ -24,10 +29,19 @@ async function inspectorAccess(request: FastifyRequest, db: typeof prisma | impo
     throw Object.assign(new Error("Archived reports are read-only for leasing and management."), { statusCode: 403 });
   }
   if (item && isTurnReady(item) && ["MANAGER", "LEASING"].includes(user.role)) return;
-  const block = item && await db.workAssignmentBlock.findFirst({ where: { itemId, category: finalWalkCategory, status: { in: ["PLANNED", "IN_PROGRESS", "DONE"] } }, orderBy: { createdAt: "desc" } });
+  const block = item && await inspectorAssignment(db, itemId);
   if (!item || !block || block.assignedUserId !== user.id || item.assignedTech?.trim().toLowerCase() === user.fullName.trim().toLowerCase() || (!awaitingFinalWalk(item) && !isTurnReady(item)) || (editing && !isTurnReady(item) && block.status === "DONE")) {
     throw Object.assign(new Error("Report access requires the assigned independent inspector, or leasing/management access to a ready unit"), { statusCode: 403 });
   }
+}
+
+async function canAddInspectionMailbox(request: FastifyRequest, db: ReportDb, item: TurnStages & { id: string; assignedTech: string | null; isArchived: boolean }) {
+  const user = request.currentUser!;
+  if (item.isArchived) return false;
+  if (user.role === "ADMIN" || (user.role === "MANAGER" && isTurnReady(item))) return true;
+  if (!["MANAGER", "LEASING", "TECH"].includes(user.role) || item.assignedTech?.trim().toLowerCase() === user.fullName.trim().toLowerCase()) return false;
+  const block = await inspectorAssignment(db, item.id);
+  return Boolean(block?.assignedUserId === user.id && (isTurnReady(item) || (awaitingFinalWalk(item) && block.status !== "DONE")));
 }
 
 async function context(request: FastifyRequest, reply: FastifyReply, itemId?: string) {
@@ -47,13 +61,16 @@ async function findItem(propertyId: string, id: string) {
   if (!item) throw Object.assign(new Error("Turn not found in this property"), { statusCode: 404 });
   return item;
 }
+const directoryUnit = (db: ReportDb, item: { propertyId: string; unitId: string | null; unitNumber: string }) =>
+  db.unit.findFirst({ where: { propertyId: item.propertyId, ...(item.unitId ? { id: item.unitId } : { number: item.unitNumber }) }, select: { id: true, isActive: true, mailboxNumber: true } });
+
 async function directoryMailbox(item: { propertyId: string; unitId: string | null; unitNumber: string; isArchived?: boolean; finalWalkReportDraft?: { payload: unknown } | null } | null) {
   if (!item) return null;
   if (item.isArchived) {
     const saved = savedReportDraftSchema.safeParse(item.finalWalkReportDraft?.payload);
     return saved.success ? saved.data.value.mailbox : null;
   }
-  const unit = await prisma.unit.findFirst({ where: { propertyId: item.propertyId, ...(item.unitId ? { id: item.unitId } : { number: item.unitNumber }) }, select: { mailboxNumber: true } });
+  const unit = await directoryUnit(prisma, item);
   return unit?.mailboxNumber ?? null;
 }
 async function initialReportDraft(item: { propertyId: string; unitId: string | null; unitNumber: string } | null) {
@@ -114,7 +131,9 @@ export async function finalWalkReportRoutes(app: FastifyInstance) {
     const item = itemId ? await findItem(property.id, itemId) : null;
     const settings = savedReportSettingsSchema.safeParse(property.branding?.finalWalkReportSettings);
     const draft = savedReportDraftSchema.safeParse(item?.finalWalkReportDraft?.payload);
-    const mailbox = await directoryMailbox(item);
+    const unit = item && !item.isArchived ? await directoryUnit(prisma, item) : null;
+    const mailbox = item?.isArchived ? await directoryMailbox(item) : unit?.mailboxNumber ?? null;
+    const canAddUnitMailbox = Boolean(item && unit?.isActive && unit.mailboxNumber === null && await canAddInspectionMailbox(request, prisma, item));
     const reviewer = item ? await prisma.workAssignmentBlock.findFirst({ where: { itemId: item.id, category: finalWalkCategory }, orderBy: { createdAt: "desc" }, select: { assignedUser: { select: { fullName: true } } } }) : null;
     return {
       canEditSettings: !item?.isArchived && request.currentUser!.role === "ADMIN",
@@ -127,8 +146,25 @@ export async function finalWalkReportRoutes(app: FastifyInstance) {
       draft: draft.success ? { ...draft.data, value: item?.isArchived ? draft.data.value : resolveReportMailbox(draft.data.value, mailbox) } : { version: 0, value: item?.isArchived ? emptyReportDraft() : resolveReportMailbox(await initialReportDraft(item), mailbox), updatedAt: null },
       sections: reportSections.map(section => ({ id: section.id, title: section.title })), checks: reportChecks, technicianChecks,
       items: await prisma.makeReadyItem.findMany({ where: { propertyId: property.id, ...(item?.isArchived ? { id: item.id } : { isArchived: false, ...(request.currentUser!.role === "ADMIN" ? {} : { id: itemId }) }) }, select: { id: true, unitNumber: true, boardGroup: true }, orderBy: { unitNumber: "asc" } }),
-      item: item ? { id: item.id, unitNumber: item.unitNumber, isArchived: item.isArchived, unitReady: isTurnReady(item), stockInspection: isStockInspection(item), directoryMailbox: mailbox, technician: item.assignedTech, reviewer: reviewer?.assignedUser.fullName ?? null, checklists: item.checklistInstances } : null,
+      item: item ? { id: item.id, unitNumber: item.unitNumber, isArchived: item.isArchived, unitReady: isTurnReady(item), stockInspection: isStockInspection(item), directoryMailbox: mailbox, canAddUnitMailbox, technician: item.assignedTech, reviewer: reviewer?.assignedUser.fullName ?? null, checklists: item.checklistInstances } : null,
     };
+  });
+  app.post("/final-walk-reports/:propertyId/items/:itemId/mailbox", async (request, reply) => {
+    const { itemId } = z.object({ itemId: z.string().min(1) }).parse(request.params);
+    const property = await context(request, reply, itemId); if (!property) return;
+    const { mailboxNumber } = z.object({ mailboxNumber: mailboxNumberSchema.min(1) }).strict().parse(request.body);
+    return prisma.$transaction(async db => {
+      await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${property.id}), 824018)::text`;
+      await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${property.id}), 824021)::text`;
+      const item = await db.makeReadyItem.findFirst({ where: { id: itemId, propertyId: property.id, property: { isActive: true } } });
+      if (!item) throw Object.assign(new Error("Active property turn not found"), { statusCode: 404 });
+      if (!await canAddInspectionMailbox(request, db, item)) throw Object.assign(new Error("Mailbox assignment requires an active inspection you can edit"), { statusCode: 403 });
+      const unit = await directoryUnit(db, item);
+      const result = unit?.isActive && await db.unit.updateMany({ where: { id: unit.id, propertyId: property.id, isActive: true, mailboxNumber: null }, data: { mailboxNumber } });
+      if (!result || result.count !== 1) throw Object.assign(new Error("This unit is unavailable or already has a mailbox assignment. Reopen the report for the latest assignment."), { statusCode: 409 });
+      await db.auditLog.create({ data: { actorUserId: request.currentUser!.id, propertyId: property.id, entityType: "UNIT", entityId: unit!.id, action: "UNIT_MAILBOX_UPDATED", message: "Added a missing unit mailbox assignment from a final-walk inspection", metadata: { itemId } } });
+      return { mailboxNumber };
+    });
   });
   app.put("/final-walk-reports/:propertyId/settings", async (request, reply) => {
     await requireAdmin(request, reply); if (reply.sent) return;

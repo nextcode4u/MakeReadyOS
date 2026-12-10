@@ -3,7 +3,7 @@ import { deliverReportPdf } from "../lib/reportPdfDelivery";
 import { getVerifiedSession, isCurrentSession } from "../lib/verifiedSession";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { downloadResidentReport, getFinalReport, isApiError, markMakeReadyItemReady, previewFinalReport, returnFinalWalkToTech, saveFinalReportDraft, saveFinalReportSettings, type FinalReportData, type FinalReportDraft, type FinalReportResult, type FinalReportSettings } from "../lib/api";
+import { addInspectionMailbox, downloadResidentReport, getFinalReport, isApiError, markMakeReadyItemReady, previewFinalReport, returnFinalWalkToTech, saveFinalReportDraft, saveFinalReportSettings, type FinalReportData, type FinalReportDraft, type FinalReportResult, type FinalReportSettings } from "../lib/api";
 import { Modal } from "./Modal";
 import { CompletionNotice } from "./CompletionNotice";
 import { remindExternalReady } from "./ExternalReadyReminder";
@@ -46,6 +46,7 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
   const [savedDraft, setSavedDraft] = useState(initial.draft);
   const [draft, setDraft] = useState(() => initial.item?.isArchived ? initial.draft.value : datedInspection(initial.draft.value, Boolean(initial.item), initial.inspectionToday));
   const [item, setItem] = useState(initial.item);
+  const [newMailbox, setNewMailbox] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -59,7 +60,7 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
   const handoffCounts = [["homeKeys", "Home key count"], ["mailboxKeys", "Mailbox key count"], ["fobs", "Access fob count"], ["remotes", "Garage remote count"]] as const;
   const invalidCounts = handoffCounts.filter(([key]) => !/^\d{1,4}$/.test(draft[key].trim()));
   const countsWarning = `${turnText(language, "Enter a whole-number count for each item (0 for none):")} ${invalidCounts.map(([, label]) => turnText(language, label)).join(", ")}`;
-  useEffect(() => { onDirty(settingsDirty || draftDirty); }, [settingsDirty, draftDirty, onDirty]);
+  useEffect(() => { onDirty(settingsDirty || draftDirty || Boolean(newMailbox.trim())); }, [settingsDirty, draftDirty, newMailbox, onDirty]);
   useEffect(() => { onBusy(busy); }, [busy, onBusy]);
   useEffect(() => { setHtml(""); }, [settings, draft, item?.id]);
   useEffect(() => { if (html) previewRef.current?.scrollIntoView({ block: "nearest" }); }, [html]);
@@ -84,6 +85,21 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
     setMessage(turnText(language, "Report settings saved for this property."));
   });
   const updateDraft = (patch: Partial<FinalReportDraft>) => setDraft(current => ({ ...current, ...patch }));
+  const addMailbox = () => void run(async () => {
+    if (!item?.canAddUnitMailbox || !newMailbox.trim()) return;
+    const session = getVerifiedSession();
+    const { mailboxNumber } = await addInspectionMailbox(initial.property.id, item.id, newMailbox.trim());
+    if (!isCurrentSession(session)) return;
+    setItem({ ...item, directoryMailbox: mailboxNumber, canAddUnitMailbox: false });
+    setNewMailbox("");
+    setDraft(current => current.mailboxSource === "DIRECTORY" ? { ...current, mailbox: mailboxNumber } : current);
+    setHtml("");
+    void client.invalidateQueries({ queryKey: ["mailbox-directory", initial.property.id] });
+    void client.invalidateQueries({ queryKey: ["access-code-directory", initial.property.id] });
+    void client.invalidateQueries({ queryKey: ["resident-codes", item.id] });
+    void client.invalidateQueries({ queryKey: ["final-report", initial.property.id, item.id] });
+    setMessage(turnText(language, "Mailbox number added to the unit directory."));
+  });
   const result = (id: string) => draft.results[id] ?? { status: "NOT_CHECKED" as const, note: "" };
   const visibleChecks = initial.checks.filter(check => !item?.stockInspection || check.id !== "handoff-v2-2" || result(check.id).status === "ATTENTION");
   const updateResult = (id: string, patch: Partial<FinalReportResult>) => setDraft(current => ({ ...current, results: { ...current.results, [id]: { ...(current.results[id] ?? { status: "NOT_CHECKED", note: "" }), ...patch } } }));
@@ -134,8 +150,8 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
       <label>{turnText(language, "Property")}<input readOnly value={`${initial.property.code} / ${initial.property.name}`} /></label>
       <label>{turnText(language, "Turn to inspect")}<select disabled={!initial.canEditSettings} data-testid="final-report-unit" value={item?.id ?? ""} onChange={event => {
         const id = event.target.value;
-        if (draftDirty && !window.confirm(turnText(language, "Discard unsaved inspection changes before selecting another turn?"))) return;
-        void run(async () => { const data = await getFinalReport(initial.property.id, id || undefined); setItem(data.item); setSavedDraft(data.draft); setDraft(datedInspection(data.draft.value, Boolean(data.item), data.inspectionToday)); });
+        if ((draftDirty || newMailbox.trim()) && !window.confirm(turnText(language, "Discard unsaved inspection changes before selecting another turn?"))) return;
+        void run(async () => { const data = await getFinalReport(initial.property.id, id || undefined); setItem(data.item); setNewMailbox(""); setSavedDraft(data.draft); setDraft(datedInspection(data.draft.value, Boolean(data.item), data.inspectionToday)); });
       }}><option value="">{turnText(language, "Branding preview only (no inspection)")}</option>{initial.items.map(turn => <option key={turn.id} value={turn.id}>{turn.unitNumber} / {turn.boardGroup}</option>)}</select></label>
       {initial.canEditSettings ? <details open><summary>{turnText(language, "Report wording & style / this property")}</summary>
         <label>{turnText(language, "Report title")}<input data-testid="final-report-title" value={settings.title} maxLength={80} onChange={event => updateSettings({ title: event.target.value })} /></label>
@@ -169,8 +185,13 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
           <small>{turnText(language, "Nothing to fill out or mark N/A here. These fields return when an applicant or move-in is recorded. Previously saved details are kept.")}</small>
         </section> : <details open><summary>{turnText(language, "Mailbox & resident handoff details")}</summary>
           <label>{turnText(language, "Mailbox source")}<select value={draft.mailboxSource ?? "CUSTOM"} onChange={event => updateDraft({ mailboxSource: event.target.value as "DIRECTORY" | "CUSTOM", ...(event.target.value === "DIRECTORY" ? { mailbox: item.directoryMailbox ?? "" } : {}) })}><option value="DIRECTORY">{turnText(language, "Unit mailbox directory (automatic)")}</option><option value="CUSTOM">{turnText(language, "Override for this report only")}</option></select></label>
-          <label>{turnText(language, "Mailbox number")}<input data-testid="report-mailbox" maxLength={40} value={draft.mailbox} readOnly={draft.mailboxSource === "DIRECTORY"} onChange={event => updateDraft({ mailbox: event.target.value })}/></label>
-          <p>{draft.mailboxSource === "DIRECTORY" ? turnText(language, "Uses the latest saved unit mailbox when previewing or printing. Manage assignments in Turn Details or Setup > Units > Mailbox directory.") : turnText(language, "This override does not change the unit directory.")}</p>
+          <label>{turnText(language, "Mailbox number")}<input data-testid="report-mailbox" maxLength={40} value={item.canAddUnitMailbox && draft.mailboxSource === "DIRECTORY" ? newMailbox : draft.mailbox} readOnly={draft.mailboxSource === "DIRECTORY" && !item.canAddUnitMailbox} onChange={event => draft.mailboxSource === "DIRECTORY" ? setNewMailbox(event.target.value) : updateDraft({ mailbox: event.target.value })}/></label>
+          {item.canAddUnitMailbox ? <>
+            {draft.mailboxSource !== "DIRECTORY" ? <label>{turnText(language, "Unit directory mailbox number")}<input maxLength={40} value={newMailbox} onChange={event => setNewMailbox(event.target.value)}/></label> : null}
+            <p>{turnText(language, "No mailbox number is on file. Add the verified assignment to save it for this unit and future turns.")}</p>
+            <button type="button" className="button button-secondary" disabled={!newMailbox.trim()} onClick={addMailbox}>{turnText(language, "Add unit mailbox number")}</button>
+          </> : null}
+          {draft.mailboxSource !== "DIRECTORY" || !item.canAddUnitMailbox ? <p>{draft.mailboxSource === "DIRECTORY" ? turnText(language, "Uses the latest saved unit mailbox when previewing or printing. Manage assignments in Turn Details or Setup > Units > Mailbox directory.") : turnText(language, "This override does not change the unit directory.")}</p> : null}
           <p>{turnText(language, "Counts below come from technician preparation. Count the actual items, correct any discrepancy, then confirm. Use 0 for none.")}</p>
           {handoffCounts.map(([key, label]) => <label key={key}>{turnText(language, label)}<input inputMode="numeric" maxLength={4} value={draft[key]} aria-invalid={invalidCounts.some(([field]) => field === key)} aria-describedby={invalidCounts.length ? "final-report-counts-warning" : undefined} onChange={event => updateDraft({ [key]: event.target.value, handoffConfirmed: false })}/></label>)}
           <label>{turnText(language, "Parking / garage assignment")}<input maxLength={60} value={draft.parking} onChange={event => updateDraft({ parking: event.target.value })}/></label>
@@ -268,7 +289,7 @@ function ReportEditor({ initial, onDirty, onBusy, onReturned, language }: { init
         </fieldset>
       </details> : null}
       </div>
-      <details><summary>{turnText(language, "Draft tools / not the resident copy")}</summary><p>{turnText(language, "For internal review only. Use Download resident PDF beside Preview report for the resident copy.")}</p><div className="final-report-actions"><button type="button" className="button" data-testid="final-report-pdf" onClick={() => preview("pdf")}>{turnText(language, "Download draft PDF")}</button><button type="button" className="button" onClick={() => { if ((settingsDirty || draftDirty) && !window.confirm(turnText(language, "Discard unsaved changes and reload saved report data?"))) return; void run(async () => { const data = await getFinalReport(initial.property.id, item?.id); setSettings(data.settings.value); setSavedSettings(data.settings); setDraft(datedInspection(data.draft.value, Boolean(data.item), data.inspectionToday)); setSavedDraft(data.draft); setItem(data.item); setMessage(turnText(language, "Saved report data reloaded.")); }); }}>{turnText(language, "Reload saved data")}</button></div></details>
+      <details><summary>{turnText(language, "Draft tools / not the resident copy")}</summary><p>{turnText(language, "For internal review only. Use Download resident PDF beside Preview report for the resident copy.")}</p><div className="final-report-actions"><button type="button" className="button" data-testid="final-report-pdf" onClick={() => preview("pdf")}>{turnText(language, "Download draft PDF")}</button><button type="button" className="button" onClick={() => { if ((settingsDirty || draftDirty || newMailbox.trim()) && !window.confirm(turnText(language, "Discard unsaved changes and reload saved report data?"))) return; void run(async () => { const data = await getFinalReport(initial.property.id, item?.id); setSettings(data.settings.value); setSavedSettings(data.settings); setDraft(datedInspection(data.draft.value, Boolean(data.item), data.inspectionToday)); setSavedDraft(data.draft); setItem(data.item); setNewMailbox(""); setMessage(turnText(language, "Saved report data reloaded.")); }); }}>{turnText(language, "Reload saved data")}</button></div></details>
       <small>{settingsDirty || draftDirty ? turnText(language, "Unsaved changes. Preview includes them; Save persists them.") : turnText(language, "No unsaved changes.")} {turnText(language, "Long reports continue onto additional pages in the PDF. Scroll inside the preview to read all text.")}</small>
     </fieldset>
     <section className="final-report-preview" ref={previewRef} aria-label={turnText(language, "Report preview")}>

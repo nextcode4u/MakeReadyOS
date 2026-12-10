@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+export const mailboxNumberSchema = z.string().trim().max(40).regex(/^[^\r\n\x00-\x1f]*$/);
+
 export const mailboxImportSchema = z.object({
   mode: z.enum(["DIRECTORY", "UNIT_NUMBER"]),
   text: z.string().max(200000).default(""),
